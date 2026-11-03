@@ -5,18 +5,32 @@ header('Content-Type: application/json');
 $data = json_decode(file_get_contents('php://input'), true);
 $htpasswd_file = '.htpasswd';
 
+// Check if the htpasswd file exists and is readable
+if (!file_exists($htpasswd_file) || !is_readable($htpasswd_file)) {
+    http_response_code(500);
+    // Provide a generic error to the client, but you could log the specific issue
+    echo json_encode(['success' => false, 'message' => 'Server configuration error.']);
+    exit;
+}
+
 if (isset($data['username']) && isset($data['password'])) {
     $username = $data['username'];
     $password = $data['password'];
 
-    $users = file($htpasswd_file);
+    $users = file($htpasswd_file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
     $is_authenticated = false;
 
     foreach ($users as $user_line) {
-        list($stored_user, $stored_pass_hash) = explode(':', trim($user_line));
+        // Skip malformed lines that don't contain a colon
+        if (strpos($user_line, ':') === false) {
+            continue;
+        }
+
+        list($stored_user, $stored_pass_hash) = explode(':', $user_line, 2);
+
         if ($stored_user === $username) {
-            // The hash is Apache's MD5 variant
-            if (crypt($password, $stored_pass_hash) === $stored_pass_hash) {
+            // Use hash_equals for a timing-attack-safe comparison
+            if (hash_equals($stored_pass_hash, crypt($password, $stored_pass_hash))) {
                 $is_authenticated = true;
                 break;
             }

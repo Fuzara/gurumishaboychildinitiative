@@ -1,25 +1,44 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
+import Header from '@/components/Header';
+import Contact from '@/components/Contact';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Trash2, Upload, LogOut, Crop as CropIcon } from 'lucide-react';
+import ReactCrop, { type Crop as CropType, centerCrop, makeAspectCrop } from 'react-image-crop';
+import 'react-image-crop/dist/ReactCrop.css';
 
 const Admin = () => {
   const navigate = useNavigate();
   const [images, setImages] = useState<string[]>([]);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [message, setMessage] = useState<string>('');
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [croppingImage, setCroppingImage] = useState<string | null>(null);
+  const [crop, setCrop] = useState<CropType>();
+  const imgRef = useRef<HTMLImageElement>(null);
 
   const fetchImages = () => {
-    fetch('/admin/list_images.php')
+    // Add a cache-busting parameter to the fetch URL
+    fetch(`/admin/list_images.php?page=${page}&limit=20&t=${new Date().getTime()}`)
       .then(response => response.json())
-      .then(data => setImages(data))
+      .then(data => {
+        setImages(data.images);
+        setTotalPages(data.totalPages);
+      })
       .catch(error => console.error('Error fetching images:', error));
   };
 
   useEffect(() => {
     fetchImages();
-  }, []);
+  }, [page]);
 
   const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-    if (event.target.files) {
+    if (event.target.files && event.target.files.length > 0) {
       setSelectedFile(event.target.files[0]);
     }
   };
@@ -33,25 +52,18 @@ const Admin = () => {
 
     const formData = new FormData();
     formData.append('fileToUpload', selectedFile);
-    formData.append('submit', 'true'); // The PHP script checks for this
 
     try {
       const response = await fetch('/admin/upload.php', {
         method: 'POST',
         body: formData,
       });
-
       const responseText = await response.text();
       setMessage(responseText);
-
-      // Clear the file input and refresh the gallery
-      const fileInput = document.getElementById('fileToUpload') as HTMLInputElement;
-      if (fileInput) {
-        fileInput.value = '';
-      }
       setSelectedFile(null);
+      const fileInput = document.getElementById('fileToUpload') as HTMLInputElement;
+      if (fileInput) fileInput.value = '';
       fetchImages();
-
     } catch (error) {
       console.error('Error uploading file:', error);
       setMessage('Sorry, there was an error uploading your file.');
@@ -63,19 +75,44 @@ const Admin = () => {
       try {
         const response = await fetch('/admin/delete_image.php', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ image }),
         });
-
         const responseText = await response.text();
         setMessage(responseText);
-        fetchImages(); // Refresh the gallery
-
+        fetchImages();
       } catch (error) {
         console.error('Error deleting file:', error);
         setMessage('Sorry, there was an error deleting your file.');
+      }
+    }
+  };
+
+  const handleCrop = async () => {
+    if (croppingImage && crop && imgRef.current) {
+      const image = imgRef.current;
+      const scaleX = image.naturalWidth / image.width;
+      const scaleY = image.naturalHeight / image.height;
+      const cropData = {
+        x: Math.round(crop.x * scaleX),
+        y: Math.round(crop.y * scaleY),
+        width: Math.round(crop.width * scaleX),
+        height: Math.round(crop.height * scaleY),
+      };
+
+      try {
+        const response = await fetch('/admin/crop_image.php', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ image: croppingImage, crop: cropData }),
+        });
+        const responseText = await response.text();
+        setMessage(responseText);
+        setCroppingImage(null);
+        fetchImages();
+      } catch (error) {
+        console.error('Error cropping file:', error);
+        setMessage('Sorry, there was an error cropping your file.');
       }
     }
   };
@@ -89,46 +126,97 @@ const Admin = () => {
     }
   };
 
+  function onImageLoad(e: React.SyntheticEvent<HTMLImageElement>) {
+    const { width, height } = e.currentTarget;
+    const newCrop = centerCrop(makeAspectCrop({ unit: '%', width: 90 }, 1, width, height), width, height);
+    setCrop(newCrop);
+  }
+
   return (
-    <div style={{ padding: '2rem' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <h1>Admin Panel</h1>
-        <button onClick={handleLogout} style={{ padding: '0.5rem 1rem' }}>Logout</button>
-      </div>
-
-      <div style={{ marginTop: '2rem', marginBottom: '2rem' }}>
-        <h2>Upload New Image</h2>
-        <form onSubmit={handleUpload}>
-          <input type="file" name="fileToUpload" id="fileToUpload" onChange={handleFileChange} />
-          <button type="submit">Upload Image</button>
-        </form>
-        {message && <p>{message}</p>}
-      </div>
-
-      <hr />
-
-      <div style={{ marginTop: '2rem' }}>
-        <h2>Manage Images</h2>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: '1rem' }}>
-          {images.length > 0 ? (
-            images.map((image, index) => (
-              <div key={index} style={{ border: '1px solid #ccc', padding: '0.5rem' }}>
-                <img src={`/admin/uploads/${image}`} alt={image} style={{ width: '100%', height: 'auto' }} />
-                <p style={{ wordBreak: 'break-all', fontSize: '0.8rem', marginTop: '0.5rem' }}>{image}</p>
-                <button
-                  onClick={() => handleDelete(image)}
-                  style={{ marginTop: '0.5rem', width: '100%', cursor: 'pointer', backgroundColor: '#f44336', color: 'white', border: 'none', padding: '0.5rem' }}
-                >
-                  Delete
-                </button>
+    <>
+      <div className="min-h-screen flex flex-col font-inter">
+        <Header />
+        <main className="flex-grow">
+          <section className="py-24 pt-48">
+            <div className="container mx-auto px-4">
+              <div className="flex flex-col sm:flex-row justify-between sm:items-center mb-12">
+                <h1 className="text-5xl md:text-6xl font-black text-left mb-4 sm:mb-0 font-montserrat">Admin Gallery</h1>
+                <Button variant="destructive" onClick={handleLogout}>
+                  <LogOut className="mr-2 h-4 w-4" />
+                  Logout
+                </Button>
               </div>
-            ))
-          ) : (
-            <p>No images found in the gallery.</p>
-          )}
-        </div>
+
+              <Card className="mb-8">
+                <CardHeader>
+                  <CardTitle className="font-montserrat">Upload New Image</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <form onSubmit={handleUpload} className="flex flex-col sm:flex-row items-center gap-4">
+                    <div className="grid w-full max-w-sm items-center gap-1.5">
+                      <Label htmlFor="fileToUpload">Select Image</Label>
+                      <Input id="fileToUpload" type="file" onChange={handleFileChange} className="cursor-pointer" />
+                    </div>
+                    <Button type="submit" disabled={!selectedFile} className="w-full sm:w-auto">
+                      <Upload className="mr-2 h-4 w-4" /> Upload
+                    </Button>
+                  </form>
+                  {message && <p className="mt-4 text-sm text-muted-foreground">{message}</p>}
+                </CardContent>
+              </Card>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+                {images.map((image) => (
+                  <div key={image} className="relative group overflow-hidden rounded-lg shadow-lg">
+                    <img src={`/admin/uploads/${image}?t=${new Date().getTime()}`} alt={image} className="w-full h-full object-cover aspect-square" />
+                    <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 flex items-center justify-center gap-2 transition-opacity duration-300">
+                      <Button variant="outline" size="icon" onClick={() => setCroppingImage(image)}>
+                        <CropIcon className="h-5 w-5" />
+                      </Button>
+                      <Button variant="destructive" size="icon" onClick={() => handleDelete(image)}>
+                        <Trash2 className="h-5 w-5" />
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex justify-center mt-8">
+                {Array.from({ length: totalPages }, (_, i) => i + 1).map(pageNumber => (
+                  <Button
+                    key={pageNumber}
+                    onClick={() => setPage(pageNumber)}
+                    variant={pageNumber === page ? 'default' : 'outline'}
+                    className="mx-1"
+                  >
+                    {pageNumber}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          </section>
+        </main>
+        <Contact />
       </div>
-    </div>
+
+      <Dialog open={!!croppingImage} onOpenChange={(isOpen) => !isOpen && setCroppingImage(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Crop Image</DialogTitle>
+          </DialogHeader>
+          {croppingImage && (
+            <ReactCrop
+              crop={crop}
+              onChange={(_, percentCrop) => setCrop(percentCrop)}
+              aspect={1}
+            >
+              <img ref={imgRef} src={`/admin/uploads/${croppingImage}`} alt="Crop preview" onLoad={onImageLoad} />
+            </ReactCrop>
+          )}
+          <Button onClick={handleCrop}>Save Crop</Button>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 };
 

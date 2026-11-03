@@ -125,3 +125,8 @@ All colors MUST be HSL.
     @apply bg-gradient-to-r from-secondary to-secondary/80 bg-clip-text text-transparent;
   }
 }
+
+.ReactCrop__crop-selection {
+  border: 2px dashed #fff;
+  box-shadow: 0 0 10px rgba(0, 0, 0, 0.5);
+}
